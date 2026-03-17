@@ -7,14 +7,8 @@ id = "artifacts/api-server"
 id = "artifacts/mockup-sandbox"
 
 [deployment]
-router = "application"
-deploymentTarget = "autoscale"
-build = ["sh", "-c", "Compiles"]
-run = ["sh", "-c", "/Start "]
-
-[deployment.postBuild]
-args = ["pnpm", "store", "prune"]
-env = { "CI" = "true" }
+deploymentTarget = "vm"
+run = ["python3", "main.py"]
 
 [workflows]
 runButton = "Project"
