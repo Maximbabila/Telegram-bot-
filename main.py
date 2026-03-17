@@ -171,20 +171,7 @@ async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         "We have received your details. Forwarding everything to our team now..."
     )
 
-    success = await forward_to_agent(user, filled_message, screenshot_file_id, context)
-
-    if success:
-        await update.message.reply_text(
-            "Your payment details and screenshot have been successfully sent to our support team.\n\n"
-            "Here is what was submitted:\n\n"
-            f"{filled_message}\n\n"
-            "Our team will verify your payment and get back to you shortly. Thank you!"
-        )
-    else:
-        await update.message.reply_text(
-            "Your details were received, but we had trouble notifying our team automatically.\n"
-            "Please contact us directly at support@mosaic.com and our team will assist you."
-        )
+    await forward_to_agent(user, filled_message, screenshot_file_id, context)
 
     context.user_data.clear()
     return ConversationHandler.END
