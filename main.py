@@ -10,7 +10,6 @@ from telegram.ext import (
     filters,
     ContextTypes,
 )
-from twilio.rest import Client as TwilioClient
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -19,10 +18,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
-TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID")
-TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN")
-TWILIO_WHATSAPP_FROM = os.environ.get("TWILIO_WHATSAPP_FROM")
-AGENT_WHATSAPP_NUMBER = os.environ.get("AGENT_WHATSAPP_NUMBER")
+AGENT_CHAT_ID = os.environ.get("HUMAN_AGENT_CHAT_ID")
 
 AWAITING_QUERY, AWAITING_PAYMENT_METHOD, AWAITING_DETAILS, AWAITING_SCREENSHOT = range(4)
 
@@ -52,40 +48,41 @@ def build_payment_method_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(buttons)
 
 
-async def send_whatsapp_to_agent(details: dict, screenshot_file_id: str | None, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    if not all([TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM, AGENT_WHATSAPP_NUMBER]):
-        logger.error("WhatsApp credentials are not fully configured.")
+async def forward_to_agent(
+    details: dict,
+    screenshot_file_id: str | None,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> bool:
+    if not AGENT_CHAT_ID:
+        logger.error("HUMAN_AGENT_CHAT_ID is not set.")
         return False
 
     try:
-        client = TwilioClient(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
-
-        body = (
-            f"*New Payment Submission — Mosaic Customer Support*\n\n"
+        summary = (
+            "New Payment Submission — Mosaic Customer Support\n\n"
             f"Payment Method: {details.get('payment_method', 'N/A')}\n"
             f"Transaction ID: {details.get('transaction_id', 'N/A')}\n"
             f"Customer Name: {details.get('name', 'N/A')}\n"
-            f"Account Email: {details.get('email', 'N/A')}\n"
+            f"Account Email: {details.get('email', 'N/A')}"
         )
 
-        message_kwargs = {
-            "from_": TWILIO_WHATSAPP_FROM,
-            "to": AGENT_WHATSAPP_NUMBER,
-            "body": body,
-        }
-
         if screenshot_file_id:
-            try:
-                file = await context.bot.get_file(screenshot_file_id)
-                message_kwargs["media_url"] = [file.file_path]
-            except Exception as e:
-                logger.warning(f"Could not attach screenshot: {e}")
+            await context.bot.send_photo(
+                chat_id=AGENT_CHAT_ID,
+                photo=screenshot_file_id,
+                caption=summary,
+            )
+        else:
+            await context.bot.send_message(
+                chat_id=AGENT_CHAT_ID,
+                text=summary,
+            )
 
-        client.messages.create(**message_kwargs)
-        logger.info("WhatsApp message sent to agent successfully.")
+        logger.info("Payment details forwarded to agent via Telegram.")
         return True
+
     except Exception as e:
-        logger.error(f"Failed to send WhatsApp message: {e}")
+        logger.error(f"Failed to forward details to agent: {e}")
         return False
 
 
@@ -123,16 +120,15 @@ async def handle_payment_method(update: Update, context: ContextTypes.DEFAULT_TY
     context.user_data["payment_method"] = payment_method
 
     await query.edit_message_text(
-        f"You selected: *{payment_method}*\n\n"
-        "Please send us the following details in one message:\n"
-        "• Your Transaction ID\n"
-        "• Your Full Name\n"
-        "• Your Account Email\n\n"
+        f"You selected: {payment_method}\n\n"
+        "Please send us the following details in one message:\n\n"
+        "Transaction ID: [your transaction ID]\n"
+        "Name: [your full name]\n"
+        "Email: [your account email]\n\n"
         "Example:\n"
         "Transaction ID: TXN123456\n"
         "Name: John Doe\n"
-        "Email: john@example.com",
-        parse_mode="Markdown",
+        "Email: john@example.com"
     )
     return AWAITING_DETAILS
 
@@ -147,7 +143,7 @@ async def handle_details(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     for line in lines:
         lower = line.lower()
-        if "transaction" in lower or "txn" in lower or "id:" in lower:
+        if "transaction" in lower or "txn" in lower or lower.startswith("id"):
             transaction_id = line.split(":", 1)[-1].strip()
         elif "name" in lower:
             name = line.split(":", 1)[-1].strip()
@@ -166,7 +162,7 @@ async def handle_details(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     context.user_data["email"] = email or "Not provided"
 
     await update.message.reply_text(
-        "Thank you! Now please send us a screenshot of the payment confirmation."
+        "Thank you! Now please send us a screenshot of your payment confirmation."
     )
     return AWAITING_SCREENSHOT
 
@@ -189,15 +185,15 @@ async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     }
 
     await update.message.reply_text(
-        "We have received your payment details. Please wait while we forward them to our team..."
+        "We have received your payment details. Forwarding them to our team now..."
     )
 
-    success = await send_whatsapp_to_agent(details, screenshot_file_id, context)
+    success = await forward_to_agent(details, screenshot_file_id, context)
 
     if success:
         await update.message.reply_text(
             "Your payment details have been successfully sent to our support team.\n\n"
-            "Summary:\n"
+            "Here is a summary of what was submitted:\n\n"
             f"Payment Method: {details['payment_method']}\n"
             f"Transaction ID: {details['transaction_id']}\n"
             f"Name: {details['name']}\n"
@@ -206,7 +202,7 @@ async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
     else:
         await update.message.reply_text(
-            "Your details were received, but we encountered an issue notifying our team automatically.\n"
+            "Your details were received, but we had trouble notifying our team automatically.\n"
             "Please contact us directly at support@mosaic.com and our team will assist you."
         )
 
@@ -217,7 +213,7 @@ async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.clear()
     await update.message.reply_text(
-        "Session cancelled. Type /start to begin again."
+        "Session cancelled. Type /start to begin a new conversation."
     )
     return ConversationHandler.END
 
