@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 AGENT_CHAT_ID = os.environ.get("HUMAN_AGENT_CHAT_ID")
 
-AWAITING_QUERY, AWAITING_PAYMENT_METHOD, AWAITING_DETAILS, AWAITING_SCREENSHOT = range(4)
+AWAITING_QUERY, AWAITING_PAYMENT_METHOD, AWAITING_FILLED_TEMPLATE, AWAITING_SCREENSHOT = range(4)
 
 PAYMENT_KEYWORDS = [
     "payment", "paid", "pay", "transfer", "sent money", "made payment",
@@ -48,8 +48,18 @@ def build_payment_method_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(buttons)
 
 
+def build_template(payment_method: str) -> str:
+    return (
+        f"Payment Method: {payment_method}\n"
+        f"Transaction ID: [paste your transaction ID here]\n"
+        f"Sender Name: [your full name]\n"
+        f"Account Email: [your email address]"
+    )
+
+
 async def forward_to_agent(
-    details: dict,
+    user: object,
+    filled_message: str,
     screenshot_file_id: str | None,
     context: ContextTypes.DEFAULT_TYPE,
 ) -> bool:
@@ -58,31 +68,31 @@ async def forward_to_agent(
         return False
 
     try:
-        summary = (
-            "New Payment Submission — Mosaic Customer Support\n\n"
-            f"Payment Method: {details.get('payment_method', 'N/A')}\n"
-            f"Transaction ID: {details.get('transaction_id', 'N/A')}\n"
-            f"Customer Name: {details.get('name', 'N/A')}\n"
-            f"Account Email: {details.get('email', 'N/A')}"
+        username = f"@{user.username}" if user.username else "no username"
+        header = (
+            f"New Payment Submission — Mosaic Customer Support\n"
+            f"From: {user.full_name} ({username})\n"
+            f"──────────────────────\n"
         )
+        full_message = header + filled_message
 
         if screenshot_file_id:
             await context.bot.send_photo(
                 chat_id=AGENT_CHAT_ID,
                 photo=screenshot_file_id,
-                caption=summary,
+                caption=full_message,
             )
         else:
             await context.bot.send_message(
                 chat_id=AGENT_CHAT_ID,
-                text=summary,
+                text=full_message,
             )
 
-        logger.info("Payment details forwarded to agent via Telegram.")
+        logger.info(f"Payment submission forwarded to agent from {user.id}.")
         return True
 
     except Exception as e:
-        logger.error(f"Failed to forward details to agent: {e}")
+        logger.error(f"Failed to forward to agent: {e}")
         return False
 
 
@@ -118,51 +128,26 @@ async def handle_payment_method(update: Update, context: ContextTypes.DEFAULT_TY
 
     payment_method = query.data
     context.user_data["payment_method"] = payment_method
+    template = build_template(payment_method)
 
-    await query.edit_message_text(
-        f"You selected: {payment_method}\n\n"
-        "Please send us the following details in one message:\n\n"
-        "Transaction ID: [your transaction ID]\n"
-        "Name: [your full name]\n"
-        "Email: [your account email]\n\n"
-        "Example:\n"
-        "Transaction ID: TXN123456\n"
-        "Name: John Doe\n"
-        "Email: john@example.com"
+    await query.edit_message_text(f"You selected: {payment_method}")
+
+    await query.message.reply_text(
+        "Please copy the template below, fill in your details, and send it back to us:\n\n"
+        "──────────────────────\n"
+        f"{template}\n"
+        "──────────────────────\n\n"
+        "Replace the text in brackets [ ] with your actual details, then send the completed message."
     )
-    return AWAITING_DETAILS
+    return AWAITING_FILLED_TEMPLATE
 
 
-async def handle_details(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    text = update.message.text
-    lines = text.strip().splitlines()
-
-    transaction_id = None
-    name = None
-    email = None
-
-    for line in lines:
-        lower = line.lower()
-        if "transaction" in lower or "txn" in lower or lower.startswith("id"):
-            transaction_id = line.split(":", 1)[-1].strip()
-        elif "name" in lower:
-            name = line.split(":", 1)[-1].strip()
-        elif "email" in lower or "@" in line:
-            email = line.split(":", 1)[-1].strip()
-
-    if not transaction_id and len(lines) >= 1:
-        transaction_id = lines[0].strip()
-    if not name and len(lines) >= 2:
-        name = lines[1].strip()
-    if not email and len(lines) >= 3:
-        email = lines[2].strip()
-
-    context.user_data["transaction_id"] = transaction_id or text
-    context.user_data["name"] = name or "Not provided"
-    context.user_data["email"] = email or "Not provided"
+async def handle_filled_template(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    filled_message = update.message.text.strip()
+    context.user_data["filled_message"] = filled_message
 
     await update.message.reply_text(
-        "Thank you! Now please send us a screenshot of your payment confirmation."
+        "Got it! Now please send us a screenshot of your payment confirmation."
     )
     return AWAITING_SCREENSHOT
 
@@ -176,28 +161,20 @@ async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
     photo = update.message.photo[-1]
     screenshot_file_id = photo.file_id
-
-    details = {
-        "payment_method": context.user_data.get("payment_method", "N/A"),
-        "transaction_id": context.user_data.get("transaction_id", "N/A"),
-        "name": context.user_data.get("name", "N/A"),
-        "email": context.user_data.get("email", "N/A"),
-    }
+    filled_message = context.user_data.get("filled_message", "No details provided.")
+    user = update.effective_user
 
     await update.message.reply_text(
-        "We have received your payment details. Forwarding them to our team now..."
+        "We have received your details. Forwarding everything to our team now..."
     )
 
-    success = await forward_to_agent(details, screenshot_file_id, context)
+    success = await forward_to_agent(user, filled_message, screenshot_file_id, context)
 
     if success:
         await update.message.reply_text(
-            "Your payment details have been successfully sent to our support team.\n\n"
-            "Here is a summary of what was submitted:\n\n"
-            f"Payment Method: {details['payment_method']}\n"
-            f"Transaction ID: {details['transaction_id']}\n"
-            f"Name: {details['name']}\n"
-            f"Email: {details['email']}\n\n"
+            "Your payment details and screenshot have been successfully sent to our support team.\n\n"
+            "Here is what was submitted:\n\n"
+            f"{filled_message}\n\n"
             "Our team will verify your payment and get back to you shortly. Thank you!"
         )
     else:
@@ -238,8 +215,8 @@ def main() -> None:
             AWAITING_PAYMENT_METHOD: [
                 CallbackQueryHandler(handle_payment_method),
             ],
-            AWAITING_DETAILS: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_details),
+            AWAITING_FILLED_TEMPLATE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_filled_template),
             ],
             AWAITING_SCREENSHOT: [
                 MessageHandler(filters.PHOTO, handle_screenshot),
