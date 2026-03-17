@@ -9,6 +9,8 @@ id = "artifacts/mockup-sandbox"
 [deployment]
 router = "application"
 deploymentTarget = "autoscale"
+build = ["sh", "-c", "Compiles"]
+run = ["sh", "-c", "/Start "]
 
 [deployment.postBuild]
 args = ["pnpm", "store", "prune"]
