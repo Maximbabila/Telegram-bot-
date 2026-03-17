@@ -4,6 +4,27 @@
 
 pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
 
+## Telegram Customer Support Bot
+
+A Python bot (`main.py`) that connects to the Telegram Bot API using `python-telegram-bot` v22.
+
+### Features
+- Responds automatically to common customer service questions (orders, shipping, returns, refunds, payment, business hours, etc.)
+- Forwards unrecognised / complex queries to a human agent via Telegram message
+- Runs continuously via long polling
+
+### Configuration (Secrets)
+- `TELEGRAM_BOT_TOKEN` — bot token from @BotFather
+- `HUMAN_AGENT_CHAT_ID` — Telegram chat ID to forward complex queries to
+
+### Running
+The bot runs via the "Telegram Customer Support Bot" workflow (`python3 main.py`).
+
+### Customising
+- Edit the `FAQ_RESPONSES` dict in `main.py` to add or change predefined answers
+- Update contact details (email, phone) in the response strings
+- The `find_faq_answer()` function does simple keyword matching — extend it for more sophisticated logic
+
 ## Stack
 
 - **Monorepo tool**: pnpm workspaces
