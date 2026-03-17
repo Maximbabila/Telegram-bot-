@@ -234,6 +234,7 @@ def main() -> None:
 
     conv_handler = ConversationHandler(
         entry_points=[CommandHandler("start", start)],
+        per_message=False,
         states={
             AWAITING_QUERY: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, handle_query),
