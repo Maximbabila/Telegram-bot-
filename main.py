@@ -1,6 +1,9 @@
 import os
+import warnings
 import logging
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+
+warnings.filterwarnings("ignore", message=".*per_message=False.*", category=UserWarning)
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -203,7 +206,15 @@ def main() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN environment variable is not set.")
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .connect_timeout(10)
+        .read_timeout(30)
+        .write_timeout(10)
+        .pool_timeout(10)
+        .build()
+    )
 
     conv_handler = ConversationHandler(
         entry_points=[CommandHandler("start", start)],
@@ -231,7 +242,11 @@ def main() -> None:
     app.add_error_handler(error_handler)
 
     logger.info("Mosaic Customer Support Bot is running...")
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+    app.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        poll_interval=0.0,
+        drop_pending_updates=False,
+    )
 
 
 if __name__ == "__main__":
